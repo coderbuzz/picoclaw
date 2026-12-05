@@ -4,6 +4,8 @@ package whatsapp
 
 import (
 	"context"
+	mrand "math/rand/v2"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -14,9 +16,14 @@ import (
 
 const (
 	// WhatsApp drops a composing state after ~25s, so refresh well before that.
-	typingRefresh     = 10 * time.Second
-	maxTypingDuration = 5 * time.Minute
+	typingRefresh = 10 * time.Second
+	// Upper bound only: the agent stops typing when the turn ends. Long heavy_task turns
+	// (up to ~25 min) must not look idle halfway through.
+	maxTypingDuration = 30 * time.Minute
 )
+
+// ackReactions mirrors the Telegram channel's "got it" set.
+var ackReactions = []string{"👍", "👌", "👀", "🙏", "🫡", "🤝"}
 
 // sendAvailable shows the bot as online; it also makes the server deliver our read receipts.
 func (c *WhatsAppNativeChannel) sendAvailable() {
@@ -79,4 +86,38 @@ func (c *WhatsAppNativeChannel) StartTyping(ctx context.Context, chatID string) 
 		}
 	}()
 	return func() { cancel(); <-done }, nil
+}
+
+// ackReactionTarget reports whether an inbound message in this chat gets an automatic ack
+// reaction. Direct chats only: a group reaction needs the sender JID (not part of
+// channels.ReactionCapable) and would notify members on every handled message.
+func ackReactionTarget(jid types.JID) bool {
+	return jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer
+}
+
+// ReactToMessage implements channels.ReactionCapable: a random ack emoji on the inbound
+// message while it is processed; undo clears it once the reply is sent.
+func (c *WhatsAppNativeChannel) ReactToMessage(ctx context.Context, chatID, messageID string) (func(), error) {
+	c.mu.Lock()
+	client := c.client
+	c.mu.Unlock()
+	if client == nil || !client.IsConnected() {
+		return func() {}, nil
+	}
+	jid, err := parseJID(chatID)
+	if err != nil {
+		return func() {}, err
+	}
+	if !ackReactionTarget(jid) {
+		return func() {}, nil
+	}
+	react := func(emoji string) error {
+		_, err := client.SendMessage(context.WithoutCancel(ctx), jid, client.BuildReaction(jid, jid, messageID, emoji))
+		return err
+	}
+	if err := react(ackReactions[mrand.IntN(len(ackReactions))]); err != nil {
+		return func() {}, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { _ = react("") }) }, nil
 }

@@ -2862,7 +2862,7 @@ func TestTypingStopJanitorEviction(t *testing.T) {
 	// Store a typing entry with a creation time far in the past
 	m.typingStops.Store("test:123", typingEntry{
 		stop:      func() { stopCalled.Store(true) },
-		createdAt: time.Now().Add(-10 * time.Minute), // well past typingStopTTL
+		createdAt: time.Now().Add(-2 * typingStopTTL), // well past typingStopTTL
 	})
 
 	// Run janitor with a short-lived context
