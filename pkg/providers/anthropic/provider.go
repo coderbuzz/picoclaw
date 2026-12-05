@@ -266,8 +266,8 @@ func buildParams(
 
 	// Extended Thinking / Adaptive Thinking
 	// The thinking_level value directly determines the API parameter format:
-	//   "adaptive" → {thinking: {type: "adaptive"}} + output_config.effort
-	//   "low/medium/high/xhigh" → {thinking: {type: "enabled", budget_tokens: N}}
+	//   "low/medium/high/xhigh" → {thinking: {type: "adaptive"}} + output_config.effort = level
+	//   "adaptive" → same, with effort high
 	if level, ok := options["thinking_level"].(string); ok && level == "off" {
 		// Explicit off: models with thinking on by default (Claude Haiku 5.5) would otherwise
 		// return thinking blocks that must be replayed with tool results.
@@ -304,13 +304,17 @@ func mediaBlocks(media []string) []anthropic.ContentBlockParamUnion {
 	return blocks
 }
 
-// applyThinkingConfig sets thinking parameters based on the level value.
-// "adaptive" uses the adaptive thinking API (Claude 4.6+).
-// All other levels use budget_tokens which is universally supported.
+// applyThinkingConfig turns a thinking level into adaptive thinking plus an effort.
+// Current Claude models reject {thinking: {type: "enabled", budget_tokens}} ("use
+// thinking.type.adaptive and output_config.effort"), so every level maps to an effort:
+// low/medium/high/xhigh as named, "adaptive" keeps its historical effort of high.
 //
 // Anthropic API constraint: temperature must not be set when thinking is enabled.
-// budget_tokens must be strictly less than max_tokens.
 func applyThinkingConfig(params *anthropic.MessageNewParams, level string) {
+	effort, ok := levelToEffort(level)
+	if !ok {
+		return
+	}
 	// Anthropic API rejects requests with temperature set alongside thinking.
 	// Reset to zero value (omitted from JSON serialization).
 	if params.Temperature.Valid() {
@@ -318,54 +322,26 @@ func applyThinkingConfig(params *anthropic.MessageNewParams, level string) {
 	}
 	params.Temperature = anthropic.MessageNewParams{}.Temperature
 
-	if level == "adaptive" {
-		adaptive := anthropic.ThinkingConfigAdaptiveParam{
-			Display: anthropic.ThinkingConfigAdaptiveDisplaySummarized,
-		}
-		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
-		params.OutputConfig = anthropic.OutputConfigParam{
-			Effort: anthropic.OutputConfigEffortHigh,
-		}
-		return
+	adaptive := anthropic.ThinkingConfigAdaptiveParam{
+		Display: anthropic.ThinkingConfigAdaptiveDisplaySummarized,
 	}
-
-	budget := int64(levelToBudget(level))
-	if budget <= 0 {
-		return
-	}
-
-	// budget_tokens must be < max_tokens; clamp to respect user's max_tokens setting.
-	if budget >= params.MaxTokens {
-		log.Printf("anthropic: budget_tokens (%d) clamped to %d (max_tokens-1)", budget, params.MaxTokens-1)
-		budget = params.MaxTokens - 1
-	} else if budget > params.MaxTokens*80/100 {
-		log.Printf("anthropic: thinking budget (%d) exceeds 80%% of max_tokens (%d), output may be truncated",
-			budget, params.MaxTokens)
-	}
-	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(budget)
+	params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive}
+	params.OutputConfig = anthropic.OutputConfigParam{Effort: effort}
 }
 
-// levelToBudget maps a thinking level to budget_tokens.
-// Values are based on Anthropic's recommendations and community best practices:
-//
-//	low    =  4,096  — simple reasoning, quick debugging (Claude Code "think")
-//	medium = 16,384  — Anthropic recommended sweet spot for most tasks
-//	high   = 32,000  — complex architecture, deep analysis (diminishing returns above this)
-//	xhigh  = 64,000  — extreme reasoning, research problems, benchmarks
-//
-// Note: For Claude 4.6+, prefer adaptive thinking over manual budget_tokens.
-func levelToBudget(level string) int {
+// levelToEffort maps a thinking level to output_config.effort.
+func levelToEffort(level string) (anthropic.OutputConfigEffort, bool) {
 	switch level {
 	case "low":
-		return 4096
+		return anthropic.OutputConfigEffortLow, true
 	case "medium":
-		return 16384
-	case "high":
-		return 32000
+		return anthropic.OutputConfigEffortMedium, true
+	case "high", "adaptive":
+		return anthropic.OutputConfigEffortHigh, true
 	case "xhigh":
-		return 64000
+		return anthropic.OutputConfigEffortXhigh, true
 	default:
-		return 0
+		return "", false
 	}
 }
 
