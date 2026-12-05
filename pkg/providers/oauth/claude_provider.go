@@ -58,6 +58,12 @@ func (p *ClaudeProvider) Chat(
 	return resp, nil
 }
 
+// SupportsThinking implements providers.ThinkingCapable. Without it the agent
+// treats this wrapper as thinking-incapable and drops the configured thinking_level.
+func (p *ClaudeProvider) SupportsThinking() bool {
+	return p.delegate.SupportsThinking()
+}
+
 func (p *ClaudeProvider) GetDefaultModel() string {
 	return p.delegate.GetDefaultModel()
 }
