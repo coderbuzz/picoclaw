@@ -40,8 +40,10 @@ const (
 	maxBackoff              = 8 * time.Second
 
 	janitorInterval = 10 * time.Second
-	typingStopTTL   = 5 * time.Minute
-	placeholderTTL  = 10 * time.Minute
+	// Leak guard only: the agent stops typing when a turn ends. Must outlast the longest
+	// turn (heavy_task up to ~25 min) or the indicator disappears while still working.
+	typingStopTTL  = 30 * time.Minute
+	placeholderTTL = 10 * time.Minute
 
 	streamAuxiliaryTombstoneTTL = 30 * time.Second
 )
