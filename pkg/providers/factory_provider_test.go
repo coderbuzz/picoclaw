@@ -195,6 +195,27 @@ func TestCreateProviderFromConfig_DeepSeekSupportsThinking(t *testing.T) {
 	}
 }
 
+// The native Anthropic provider is wrapped (ClaudeProvider); the wrapper must
+// stay ThinkingCapable or the agent silently drops model_list thinking_level.
+func TestCreateProviderFromConfig_AnthropicAPIKeySupportsThinking(t *testing.T) {
+	cfg := &config.ModelConfig{
+		ModelName: "test-anthropic-thinking",
+		Provider:  "anthropic",
+		Model:     "claude-sonnet-5-5",
+		APIBase:   "https://api.anthropic.com/v1",
+	}
+	cfg.SetAPIKey("test-key")
+
+	provider, _, err := CreateProviderFromConfig(cfg)
+	if err != nil {
+		t.Fatalf("CreateProviderFromConfig() error = %v", err)
+	}
+	tc, ok := provider.(ThinkingCapable)
+	if !ok || !tc.SupportsThinking() {
+		t.Fatalf("anthropic api-key provider must support thinking, got %T", provider)
+	}
+}
+
 func TestCreateProviderFromConfig_PreservesExplicitProviderPrefixedModel(t *testing.T) {
 	cfg := &config.ModelConfig{
 		ModelName: "test-openai",
