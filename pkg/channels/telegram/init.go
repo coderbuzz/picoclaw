@@ -1,6 +1,8 @@
 package telegram
 
 import (
+	"path/filepath"
+
 	"github.com/sipeed/picoclaw/pkg/bus"
 	"github.com/sipeed/picoclaw/pkg/channels"
 	"github.com/sipeed/picoclaw/pkg/config"
@@ -19,7 +21,14 @@ func init() {
 			if !ok {
 				return nil, channels.ErrSendFailed
 			}
-			return NewTelegramChannel(bc, c, b)
+			ch, err := NewTelegramChannel(bc, c, b)
+			if err != nil {
+				return nil, err
+			}
+			if ws := cfg.WorkspacePath(); ws != "" {
+				ch.SetGroupAllowStorePath(filepath.Join(ws, "telegram", channelName+"_groups.json"))
+			}
+			return ch, nil
 		},
 	)
 }

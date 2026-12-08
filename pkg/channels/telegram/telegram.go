@@ -73,6 +73,8 @@ type TelegramChannel struct {
 	mediaGroupMu    sync.Mutex
 	mediaGroups     map[string]*telegramMediaGroup
 	mediaGroupDelay time.Duration
+
+	groupAllowStore *groupAllowStore
 }
 
 type telegramMediaGroup struct {
@@ -142,9 +144,15 @@ func NewTelegramChannel(
 
 		mediaGroups:     make(map[string]*telegramMediaGroup),
 		mediaGroupDelay: telegramMediaGroupDelay(telegramCfg),
+		groupAllowStore: newGroupAllowStore(""),
 	}
 	ch.progress = channels.NewToolFeedbackAnimator(ch.EditMessage)
 	return ch, nil
+}
+
+// SetGroupAllowStorePath configures persistent storage for dynamically activated groups.
+func (c *TelegramChannel) SetGroupAllowStorePath(path string) {
+	c.groupAllowStore = newGroupAllowStore(path)
 }
 
 func telegramMediaGroupDelay(telegramCfg *config.TelegramSettings) time.Duration {
@@ -1117,11 +1125,16 @@ func (c *TelegramChannel) handleMessages(ctx context.Context, messages []*telego
 		})
 		return nil
 	}
-	if !isPrivate && c.tgCfg != nil && !telegramGroupAllowed(c.tgCfg.GroupPolicy, c.tgCfg.GroupAllowFrom, message.Chat.ID) {
-		logger.DebugCF("telegram", "Group message rejected by group_policy", map[string]any{
-			"chat_id": message.Chat.ID,
-		})
-		return nil
+	if !isPrivate && c.tgCfg != nil {
+		if c.handleGroupControlCommand(ctx, message, sender) {
+			return nil
+		}
+		if !c.isGroupChatAllowed(message.Chat.ID) {
+			logger.DebugCF("telegram", "Group message rejected by group_policy", map[string]any{
+				"chat_id": message.Chat.ID,
+			})
+			return nil
+		}
 	}
 
 	chatID := message.Chat.ID
@@ -1886,4 +1899,157 @@ func telegramGroupAllowed(policy string, allow []string, chatID int64) bool {
 		}
 	}
 	return false
+}
+
+func (c *TelegramChannel) isGroupChatAllowed(chatID int64) bool {
+	if c.tgCfg == nil {
+		return true
+	}
+	if telegramGroupAllowed(c.tgCfg.GroupPolicy, c.tgCfg.GroupAllowFrom, chatID) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(c.tgCfg.GroupPolicy), telegramGroupPolicyAllowlist) &&
+		c.groupAllowStore != nil && c.groupAllowStore.Has(chatID) {
+		return true
+	}
+	return false
+}
+
+// isGroupAdmin reports whether sender is explicitly listed as an owner/admin
+// (via non-wildcard dm_allow_from, or non-wildcard allow_from when dm_allow_from is empty).
+func (c *TelegramChannel) isGroupAdmin(sender bus.SenderInfo) bool {
+	if c.tgCfg != nil && len(c.tgCfg.DMAllowFrom) > 0 {
+		for _, entry := range c.tgCfg.DMAllowFrom {
+			if strings.TrimSpace(entry) == "*" {
+				return false
+			}
+		}
+		return telegramDMAllowed(sender, c.tgCfg.DMAllowFrom)
+	}
+	if c.bc != nil && len(c.bc.AllowFrom) > 0 {
+		for _, entry := range c.bc.AllowFrom {
+			if strings.TrimSpace(entry) == "*" {
+				return false
+			}
+		}
+		return c.IsAllowedSender(sender)
+	}
+	return false
+}
+
+// parseGroupControlCommand extracts "enable" (/aktifkan) or "disable" (/nonaktifkan)
+// when addressed to this bot (bare command or @<ownBotUsername>).
+func parseGroupControlCommand(text, botUsername string) string {
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) == 0 {
+		return ""
+	}
+	token := fields[0]
+	if !isBotCommandEntityForThisBot(token, botUsername) {
+		return ""
+	}
+	cmd := strings.TrimPrefix(token, "/")
+	if at := strings.IndexRune(cmd, '@'); at >= 0 {
+		cmd = cmd[:at]
+	}
+	switch strings.ToLower(cmd) {
+	case "aktifkan":
+		return "enable"
+	case "nonaktifkan":
+		return "disable"
+	default:
+		return ""
+	}
+}
+
+// handleGroupControlCommand intercepts /aktifkan and /nonaktifkan in group chats
+// when group_policy is "allowlist". Returns true when the message was consumed.
+func (c *TelegramChannel) handleGroupControlCommand(
+	ctx context.Context,
+	message *telego.Message,
+	sender bus.SenderInfo,
+) bool {
+	if c.tgCfg == nil || !strings.EqualFold(strings.TrimSpace(c.tgCfg.GroupPolicy), telegramGroupPolicyAllowlist) {
+		return false
+	}
+	botUsername := ""
+	if c.bot != nil {
+		botUsername = c.bot.Username()
+	}
+	action := parseGroupControlCommand(message.Text, botUsername)
+	if action == "" {
+		return false
+	}
+	if !c.isGroupAdmin(sender) {
+		logger.DebugCF("telegram", "Group control command ignored for non-admin", map[string]any{
+			"user_id": sender.PlatformID,
+			"chat_id": message.Chat.ID,
+			"action":  action,
+		})
+		return true
+	}
+
+	chatID := message.Chat.ID
+	if c.groupAllowStore == nil {
+		c.groupAllowStore = newGroupAllowStore("")
+	}
+
+	var reply string
+	switch action {
+	case "enable":
+		if c.isGroupChatAllowed(chatID) {
+			reply = fmt.Sprintf("Grup ini sudah aktif (ID: %d).", chatID)
+		} else if _, err := c.groupAllowStore.Add(chatID); err != nil {
+			logger.ErrorCF("telegram", "Failed to save activated group", map[string]any{
+				"chat_id": chatID,
+				"error":   err.Error(),
+			})
+			reply = "Gagal menyimpan aktivasi grup."
+		} else {
+			logger.InfoCF("telegram", "Group activated via command", map[string]any{
+				"chat_id": chatID,
+				"user_id": sender.PlatformID,
+			})
+			if botUsername != "" {
+				reply = fmt.Sprintf("Grup ini aktif (ID: %d). Mention @%s untuk memanggil bot.", chatID, botUsername)
+			} else {
+				reply = fmt.Sprintf("Grup ini aktif (ID: %d).", chatID)
+			}
+		}
+	case "disable":
+		staticAllowed := telegramGroupAllowed(c.tgCfg.GroupPolicy, c.tgCfg.GroupAllowFrom, chatID)
+		removed, err := c.groupAllowStore.Remove(chatID)
+		if err != nil {
+			logger.ErrorCF("telegram", "Failed to remove deactivated group", map[string]any{
+				"chat_id": chatID,
+				"error":   err.Error(),
+			})
+			reply = "Gagal menonaktifkan grup."
+		} else if staticAllowed {
+			reply = fmt.Sprintf("Grup ini masih terdaftar statis di config.json (ID: %d).", chatID)
+		} else if removed {
+			logger.InfoCF("telegram", "Group deactivated via command", map[string]any{
+				"chat_id": chatID,
+				"user_id": sender.PlatformID,
+			})
+			reply = fmt.Sprintf("Grup ini dinonaktifkan (ID: %d).", chatID)
+		} else {
+			reply = fmt.Sprintf("Grup ini memang belum aktif (ID: %d).", chatID)
+		}
+	}
+
+	if c.bot != nil && reply != "" {
+		params := tu.Message(tu.ID(chatID), reply)
+		params.ReplyParameters = &telego.ReplyParameters{MessageID: message.MessageID}
+		if message.Chat.IsForum && message.MessageThreadID != 0 {
+			params.MessageThreadID = message.MessageThreadID
+		}
+		if _, err := c.bot.SendMessage(ctx, params); err != nil {
+			logger.WarnCF("telegram", "Failed to send group control confirmation", map[string]any{
+				"chat_id": chatID,
+				"error":   err.Error(),
+			})
+		}
+	}
+	return true
 }
