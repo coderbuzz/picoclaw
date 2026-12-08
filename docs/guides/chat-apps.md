@@ -105,7 +105,8 @@ When a bot serves public or semi-public groups while restricting direct messages
 ```
 
 - `dm_allow_from` (under `settings`): when non-empty, only matching private-chat senders reach the agent; other DMs are dropped silently before downloading attachments. Empty (default) keeps the existing `allow_from` behavior.
-- `group_policy` (under `settings`): `"open"` (default, all groups), `"allowlist"` (only groups in `group_allow_from`, e.g. `"-1000000000001"`), or `"disabled"` (ignore groups).
+- `group_policy` (under `settings`): `"open"` (default, all groups), `"allowlist"` (only groups in `group_allow_from`, e.g. `"-1000000000001"`, or activated dynamically via `/aktifkan`), or `"disabled"` (ignore groups).
+- Dynamic group activation (when `group_policy` is `"allowlist"`): an owner listed in `dm_allow_from` (or non-wildcard `allow_from`) can send `/aktifkan` (or `/aktifkan@BotUsername`) inside any group after inviting the bot to activate that group immediately without restarting; `/nonaktifkan` deactivates it. State is saved under `<workspace>/telegram/<channel>_groups.json`.
 
 </details>
 
