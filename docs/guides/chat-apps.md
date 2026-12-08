@@ -79,7 +79,33 @@ You can also inspect skills and MCP servers directly from Telegram:
 - `/btw <question>` to ask an immediate side question without changing the active session history; `/btw` is handled as a no-tool query and does not enter the normal tool-execution flow
 
 **4. Advanced Formatting**
-You can set use_markdown_v2: true to enable enhanced formatting options. This allows the bot to utilize the full range of Telegram MarkdownV2 features, including nested styles, spoilers, and custom fixed-width blocks.
+You can set `use_markdown_v2: true` to enable enhanced formatting options. This allows the bot to utilize the full range of Telegram MarkdownV2 features, including nested styles, spoilers, and custom fixed-width blocks.
+
+**5. Group trigger, group allowlist, and DM restriction**
+
+When a bot serves public or semi-public groups while restricting direct messages:
+
+```json
+{
+  "channel_list": {
+    "telegram": {
+      "enabled": true,
+      "type": "telegram",
+      "allow_from": ["*"],
+      "group_trigger": { "mention_only": true },
+      "settings": {
+        "token": "YOUR_BOT_TOKEN",
+        "dm_allow_from": ["YOUR_USER_ID"],
+        "group_policy": "allowlist",
+        "group_allow_from": ["-1000000000001"]
+      }
+    }
+  }
+}
+```
+
+- `dm_allow_from` (under `settings`): when non-empty, only matching private-chat senders reach the agent; other DMs are dropped silently before downloading attachments. Empty (default) keeps the existing `allow_from` behavior.
+- `group_policy` (under `settings`): `"open"` (default, all groups), `"allowlist"` (only groups in `group_allow_from`, e.g. `"-1000000000001"`), or `"disabled"` (ignore groups).
 
 </details>
 

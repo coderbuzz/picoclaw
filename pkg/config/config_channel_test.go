@@ -1099,6 +1099,33 @@ func TestChannel_EncryptedToken_NoPassphrase(t *testing.T) {
 	assert.Contains(t, err.Error(), "passphrase required")
 }
 
+func TestChannel_Telegram_DMAndGroupAllowlistDecode(t *testing.T) {
+	jsonData := `{
+		"enabled": true,
+		"type": "telegram",
+		"allow_from": ["*"],
+		"group_trigger": { "mention_only": true },
+		"settings": {
+			"token": "123456:test-token",
+			"dm_allow_from": ["100000001", 100000002],
+			"group_policy": "allowlist",
+			"group_allow_from": ["-1000000000001"]
+		}
+	}`
+	var ch Channel
+	require.NoError(t, json.Unmarshal([]byte(jsonData), &ch))
+	require.NoError(t, InitChannelList(ChannelsConfig{"telegram": &ch}))
+
+	decoded, err := ch.GetDecoded()
+	require.NoError(t, err)
+	tgCfg, ok := decoded.(*TelegramSettings)
+	require.True(t, ok, "decoded type = %T, want *TelegramSettings", decoded)
+	assert.Equal(t, FlexibleStringSlice{"100000001", "100000002"}, tgCfg.DMAllowFrom)
+	assert.Equal(t, "allowlist", tgCfg.GroupPolicy)
+	assert.Equal(t, FlexibleStringSlice{"-1000000000001"}, tgCfg.GroupAllowFrom)
+	assert.True(t, ch.GroupTrigger.MentionOnly)
+}
+
 // ─── helper ───
 
 func mustParseRawNode(s string) RawNode {

@@ -48,6 +48,10 @@ var (
 const (
 	defaultMediaGroupDelay = 500 * time.Millisecond
 	telegramCaptionLimit   = 1024
+
+	telegramGroupPolicyOpen      = "open"
+	telegramGroupPolicyAllowlist = "allowlist"
+	telegramGroupPolicyDisabled  = "disabled"
 )
 
 type TelegramChannel struct {
@@ -1106,6 +1110,20 @@ func (c *TelegramChannel) handleMessages(ctx context.Context, messages []*telego
 		return nil
 	}
 
+	isPrivate := message.Chat.Type == "private"
+	if isPrivate && c.tgCfg != nil && len(c.tgCfg.DMAllowFrom) > 0 && !telegramDMAllowed(sender, c.tgCfg.DMAllowFrom) {
+		logger.DebugCF("telegram", "Private message rejected by dm_allow_from", map[string]any{
+			"user_id": platformID,
+		})
+		return nil
+	}
+	if !isPrivate && c.tgCfg != nil && !telegramGroupAllowed(c.tgCfg.GroupPolicy, c.tgCfg.GroupAllowFrom, message.Chat.ID) {
+		logger.DebugCF("telegram", "Group message rejected by group_policy", map[string]any{
+			"chat_id": message.Chat.ID,
+		})
+		return nil
+	}
+
 	chatID := message.Chat.ID
 	c.chatIDsMu.Lock()
 	c.chatIDs[platformID] = chatID
@@ -1837,4 +1855,35 @@ func isPostConnectError(err error) bool {
 // VoiceCapabilities returns the voice capabilities of the channel.
 func (c *TelegramChannel) VoiceCapabilities() channels.VoiceCapabilities {
 	return channels.VoiceCapabilities{ASR: true, TTS: true}
+}
+
+// telegramDMAllowed reports whether sender matches any entry in dm_allow_from.
+func telegramDMAllowed(sender bus.SenderInfo, allow []string) bool {
+	for _, entry := range allow {
+		if strings.TrimSpace(entry) == "*" || identity.MatchAllowed(sender, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+// telegramGroupAllowed applies group_policy / group_allow_from to a Telegram chat ID.
+// Unknown policies fail closed.
+func telegramGroupAllowed(policy string, allow []string, chatID int64) bool {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case "", telegramGroupPolicyOpen:
+		return true
+	case telegramGroupPolicyAllowlist:
+		chatIDStr := strconv.FormatInt(chatID, 10)
+		for _, entry := range allow {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed == "" {
+				continue
+			}
+			if trimmed == chatIDStr || trimmed == "telegram:"+chatIDStr {
+				return true
+			}
+		}
+	}
+	return false
 }
