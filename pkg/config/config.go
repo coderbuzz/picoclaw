@@ -662,6 +662,11 @@ type TelegramSettings struct {
 	Streaming         StreamingConfig `json:"streaming,omitzero"   yaml:"-"`
 	UseMarkdownV2     bool            `json:"use_markdown_v2"      yaml:"-"               env:"PICOCLAW_CHANNELS_TELEGRAM_USE_MARKDOWN_V2"`
 	MediaGroupDelayMS int             `json:"media_group_delay_ms" yaml:"-"               env:"PICOCLAW_CHANNELS_TELEGRAM_MEDIA_GROUP_DELAY_MS"`
+	// GroupPolicy: "open" (default, all groups), "allowlist" (only GroupAllowFrom), "disabled" (no groups).
+	GroupPolicy    string              `json:"group_policy,omitempty"     yaml:"-" env:"PICOCLAW_CHANNELS_TELEGRAM_GROUP_POLICY"`
+	GroupAllowFrom FlexibleStringSlice `json:"group_allow_from,omitempty" yaml:"-" env:"PICOCLAW_CHANNELS_TELEGRAM_GROUP_ALLOW_FROM"`
+	// DMAllowFrom, when non-empty, limits which private-chat senders reach the agent; others are ignored silently.
+	DMAllowFrom FlexibleStringSlice `json:"dm_allow_from,omitempty"    yaml:"-" env:"PICOCLAW_CHANNELS_TELEGRAM_DM_ALLOW_FROM"`
 }
 
 type FeishuSettings struct {
